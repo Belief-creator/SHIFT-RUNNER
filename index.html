@@ -1370,7 +1370,12 @@
     audioSaveKey: 'sr_audio_v1',     // 音量设置存档键
   };
 
-  const COLORS = [0x20dccb, 0xffb94f];        // 0 = 青，1 = 金（新色板，语义不变）
+  // 4.0 新色板：主体更亮、更饱和，配合边缘高亮保证青/金一眼可分
+  const COLORS = [0x13dccb, 0xffb83f];        // 0 = 青，1 = 金（语义不变）
+  // 边缘灯带色（比主体更亮），用于两侧边线、护栏顶灯与能量线
+  const EDGE_COLORS = [0x00fff0, 0xffd36b];
+  // 高亮色：只用在分界线、端面等需要"近白"的位置
+  const HI_COLORS = [0xd5fffa, 0xfff1bd];
   const SURFACE_Y = CFG.halfH - 0.1;          // 跑道内表面相对中线的距离
   const BALL_REST_Y = SURFACE_Y - CFG.ballR;  // 小球贴地时球心的 |y|
 
@@ -1613,13 +1618,21 @@
   // 深色金属跑道：科技纹理打底 + 青/金自发光，靠边灯与能量线识别颜色
   const techTex = makeTechTexture();
   const trackMats = COLORS.map((hex) => new THREE.MeshStandardMaterial({
-    color: 0x46545f,          // 深色钛合金底：更低明度，保证是"金属跑道"而不是发光色块
+    color: 0x5a6b78,          // 深色钛合金：保留金属结构，但比 3.0 更亮一点
     map: techTex,
     emissive: hex,
-    emissiveIntensity: 0.075, // 只保留极轻微颜色倾向，颜色语义交给导轨与护栏灯带
-    metalness: 0.30,
-    roughness: 0.58,
+    emissiveIntensity: 0.15,  // 适度提高颜色倾向，让青/金区域更容易辨认
+    metalness: 0.38,
+    roughness: 0.52,
   }));
+
+  /* --- 颜色分界线材质：接近白色的青白高亮 + 叠加发光 ---
+     分界线是"两种颜色的明确边缘"，所以不跟随某一侧颜色，保持中性高亮 */
+  const seamMat = new THREE.MeshBasicMaterial({ color: 0xeafffb, toneMapped: false });
+  const seamGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xbdfcff, transparent: true, opacity: 0.30,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  });
 
   /* --- 机械结构材质：护栏 / 悬浮支架统一使用深色钛合金 --- */
   const railMetalMat = new THREE.MeshStandardMaterial({
@@ -1632,7 +1645,8 @@
   });
 
   // 跑道边线材质：不受光照/色调映射影响，保持干净锐利的高光线条
-  const edgeMats = COLORS.map((hex) => new THREE.MeshBasicMaterial({
+  // 4.0：改用更亮的边缘色（青 #00FFF0 / 金 #FFD36B），让两种颜色的边界更明确
+  const edgeMats = EDGE_COLORS.map((hex) => new THREE.MeshBasicMaterial({
     color: hex,
     toneMapped: false,
   }));
@@ -1642,7 +1656,7 @@
     color: hex,
     map: stripTex,
     transparent: true,
-    opacity: 0.10,
+    opacity: 0.12,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -1760,8 +1774,43 @@
     }
   }
 
-  /* 阶段氛围：不同阶段雾色 / 隧道环色缓慢过渡，产生“场景变化” */
-  const STAGE_MOODS = [
+  /**
+   * 场景跟随赛道：侧壁 / 隧道环 / 星空按路径偏移做视差。
+   * 直线时保持原样；弯道时隧道与侧壁一起弯，坡道时整体抬高 / 降低，
+   * 星空只跟随一部分位移，形成"远景滞后"的纵深感。
+   */
+  function updateTrackEnvironment() {
+    // 远端侧壁跟随该 z 处的赛道位置
+    const wp = trackPointAtZ(-70);
+    wallL.position.x = -CFG.halfW - 0.05 + wp.x;
+    wallL.position.y = wp.y;
+
+    for (let i = 0; i < tunnelRings.length; i++) {
+      const ring = tunnelRings[i];
+      const p = trackPointAtZ(ring.position.z);
+      ring.position.x = p.x * 0.85;
+      ring.position.y = p.y * 0.85;
+      // 用前后两个采样点确定环的朝向，让空间隧道随弯道 / 坡道一起弯曲
+      const a = trackPointAtZ(ring.position.z + 2);
+      const b = trackPointAtZ(ring.position.z - 2);
+      ring.rotation.y = -Math.atan2(b.x - a.x, 4);
+      ring.rotation.x = Math.atan2(b.y - a.y, 4);
+    }
+
+    // 星空视差：只跟随 45% 的位移，远近层次更明显
+    stars.position.x = ballWorldX * 0.45;
+    stars.position.y = ballWorldY * 0.45;
+
+    // 高度氛围：越高（上坡）星空与隧道越明亮，接近"高空"；
+    // 俯冲到低处时逐渐变暗，形成深空峡谷的对比。幅度很小，不影响障碍识别。
+    const altK = Math.max(-1, Math.min(1, ballWorldY / 16));
+    stars.material.opacity = 0.72 + altK * 0.16;
+    for (let i = 0; i < tunnelRings.length; i++) {
+      tunnelRings[i].material.opacity = 0.13 + Math.max(0, altK) * 0.10;
+    }
+  }
+
+  /* 阶段氛围：不同阶段雾色 / 隧道环色缓慢过渡，产生“场景变化” */  const STAGE_MOODS = [
     { fog: 0x080d19, a: 0x20dccb, b: 0xffb94f },   // 1 深空起点：青金
     { fog: 0x071523, a: 0x39c6ff, b: 0x20dccb },   // 2 青金霓虹隧道
     { fog: 0x0d0a1e, a: 0x9b72ff, b: 0x39c6ff },   // 3 悬浮能量峡谷
@@ -2037,9 +2086,10 @@
     p.life = life;
     p.max = life;
     p.sp.material.color.setHex(skinColor());   // 拖尾颜色跟随皮肤；默认皮肤跟随小球颜色
+    // 拖尾跟随小球所在的弯道 / 坡道位置，否则在弯道上会飘到赛道外面
     p.sp.position.set(
-      (Math.random() - 0.5) * spread,
-      state.ballY + (Math.random() - 0.5) * spread,
+      ballWorldX + (Math.random() - 0.5) * spread,
+      ballWorldY + state.ballY + (Math.random() - 0.5) * spread,
       0.65 + Math.random() * 0.5
     );
     p.vx = (Math.random() - 0.5) * 1.4;
@@ -2177,7 +2227,7 @@
       d.sp.material.color.setHex(COLORS[colorIdx]);   // 粒子颜色 = 当前跑道颜色
       d.sp.material.opacity = 0.95;
       d.sp.scale.setScalar(0.38 + Math.random() * 0.26);
-      d.sp.position.set(d.ox, state.ballY + d.oy, d.oz);
+      d.sp.position.set(ballWorldX + d.ox, ballWorldY + state.ballY + d.oy, d.oz);
       d.sp.visible = true;
     }
     reviveFxUntil = performance.now() + CFG.reviveGatherMs;
@@ -2199,7 +2249,7 @@
       const k = Math.min(1, d.t / d.dur);
       const e = 1 - (1 - k) * (1 - k);   // easeOut：越接近球心速度越快
       const left = 1 - e;
-      d.sp.position.set(d.ox * left, state.ballY + d.oy * left, d.oz * left);
+      d.sp.position.set(ballWorldX + d.ox * left, ballWorldY + state.ballY + d.oy * left, d.oz * left);
       d.sp.material.opacity = 0.95 * left;   // 越靠球心越淡，避免糊成一团
       if (k >= 1) { d.active = false; d.sp.visible = false; }
     }
@@ -2260,6 +2310,157 @@
       state.shieldUntil = performance.now() + CFG.reviveShieldMs;   // 复活自带 3 秒护盾
       showMilestone('♥ 复活 + 护盾 3s');
     }
+  }
+
+  /* ==========================================================
+     六点五、赛道走向：程序化 3D 立体路径
+     ----------------------------------------------------------
+     把赛道看成一串首尾相接的「形态片段」：直线 / 左转 / 右转 / 上坡 /
+     下坡 / S 弯 / 弯坡组合。每个片段在里程 s 上使用 smoothstep 过渡，
+     起点与终点的斜率都是 0，因此片段之间天然 C1 连续，不会出现折角。
+
+     每个赛道段按自己的里程 s 向路径采样，得到横向 x、高度 y 与朝向；
+     障碍物 / 道具都是赛道段的子节点，因此会自动跟着弯道和坡度走，
+     碰撞检测仍然沿用原来的 z / 车道判定，不需要改动。
+     ========================================================== */
+  const TRACK = {
+    moves: [],      // { s0, len, x0, y0, dx, dy }
+    plannedS: 0,    // 已经规划到的最远里程
+    shift: 0,       // 世界 z → 里程的偏移：s = shift - z
+    endX: 0,        // 规划末端的横向偏移
+    endY: 0,        // 规划末端的高度
+  };
+
+  /**
+   * 追加一个形态片段。
+   * @param {string} [force] 强制类型：straight / curve / hill / s / combo
+   */
+  function appendTrackMove(force) {
+    const st = Math.min(5, state.stage || 1);
+    let type = force;
+    if (!type) {
+      const r = Math.random();
+      // 前期以直线和缓弯为主，后期逐步加入 S 弯与弯坡组合
+      if (st <= 1) type = r < 0.58 ? 'straight' : 'curve';
+      else if (st === 2) type = r < 0.32 ? 'straight' : (r < 0.76 ? 'curve' : 'hill');
+      else if (st === 3) type = r < 0.18 ? 'straight' : (r < 0.56 ? 'curve' : (r < 0.80 ? 'hill' : 'combo'));
+      else type = r < 0.12 ? 'straight' : (r < 0.40 ? 'curve' : (r < 0.62 ? 'hill' : (r < 0.82 ? 's' : 'combo')));
+    }
+
+    // 把一段位移压入路径：x0 / y0 是片段起点，dx / dy 是片段终点相对起点的偏移
+    const push = (len, dx, dy) => {
+      TRACK.moves.push({ s0: TRACK.plannedS, len, x0: TRACK.endX, y0: TRACK.endY, dx, dy });
+      TRACK.plannedS += len;
+      TRACK.endX += dx;
+      TRACK.endY += dy;
+    };
+
+    if (type === 's') {
+      // S 型弯道：两段等长、方向相反的横移，衔接点斜率为 0，过渡自然
+      // 单段 130~190 米，幅度按阶段增长但保持缓坡，20 米内转向不超过约 7°
+      const len = 130 + Math.random() * 60;
+      const amp = (9 + st * 2.2) * (Math.random() < 0.5 ? 1 : -1);
+      push(len, amp, 0);
+      push(len, -amp * (0.8 + Math.random() * 0.35), 0);
+      return;
+    }
+
+    // 片段长度 120~190 米：在正常速度下大约 4~8 秒，弯道足够缓
+    const len = 120 + Math.random() * 70;
+    let dx = 0;
+    let dy = 0;
+    if (type === 'curve') {
+      dx = (7 + Math.random() * 6 + st * 1.6) * (Math.random() < 0.5 ? 1 : -1);
+    } else if (type === 'hill') {
+      dy = (4 + Math.random() * 3 + st * 1.4) * (Math.random() < 0.5 ? 1 : -1);
+    } else if (type === 'combo') {
+      // 弯道 + 坡道组合：左转上坡 / 右转下坡等
+      dx = (6 + Math.random() * 6 + st * 1.4) * (Math.random() < 0.5 ? 1 : -1);
+      dy = (3 + Math.random() * 3 + st * 1.2) * (Math.random() < 0.5 ? 1 : -1);
+    }
+
+    // 防止赛道无限漂移：偏离原点太远时，这一段强制往回走
+    if (Math.abs(TRACK.endX) > 55 && Math.sign(dx) === Math.sign(TRACK.endX)) {
+      dx = -Math.sign(TRACK.endX) * (10 + Math.random() * 10);
+    }
+    if (Math.abs(TRACK.endY) > 20 && Math.sign(dy) === Math.sign(TRACK.endY)) {
+      dy = -Math.sign(TRACK.endY) * (6 + Math.random() * 6);
+    }
+
+    push(len, dx, dy);
+  }
+
+  /** 保证路径已经规划到玩家前方足够远，并回收已经跑到身后的片段 */
+  function ensureTrackAhead() {
+    let guard = 0;
+    while (TRACK.plannedS < TRACK.shift + 170 && guard++ < 40) appendTrackMove();
+    // 丢弃完全在镜头后方的片段（保留一点余量，方便相机回头采样）
+    while (TRACK.moves.length > 10
+      && TRACK.moves[0].s0 + TRACK.moves[0].len < TRACK.shift - 90) {
+      TRACK.moves.shift();
+    }
+  }
+
+  /** 二分查找里程 s 所在的形态片段 */
+  function trackMoveFor(s) {
+    const arr = TRACK.moves;
+    if (!arr.length) return null;
+    let lo = 0;
+    let hi = arr.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const m = arr[mid];
+      if (s < m.s0) hi = mid - 1;
+      else if (s > m.s0 + m.len) lo = mid + 1;
+      else return m;
+    }
+    return s < arr[0].s0 ? arr[0] : arr[arr.length - 1];
+  }
+
+  /** 采样里程 s 处的赛道中心线偏移 */
+  function trackSample(s) {
+    const m = trackMoveFor(s);
+    if (!m) return { x: 0, y: 0 };
+    const t = Math.max(0, Math.min(1, (s - m.s0) / m.len));
+    const e = t * t * (3 - 2 * t);   // smoothstep：两端斜率为 0，片段衔接平滑
+    return { x: m.x0 + m.dx * e, y: m.y0 + m.dy * e };
+  }
+
+  /** 世界 z → 赛道中心线的横向 / 高度偏移 */
+  function trackPointAtZ(z) {
+    return trackSample(TRACK.shift - z);
+  }
+
+  /** 重置赛道走向（新一局） */
+  function resetTrack() {
+    TRACK.moves.length = 0;
+    TRACK.plannedS = 0;
+    TRACK.shift = 0;
+    TRACK.endX = 0;
+    TRACK.endY = 0;
+    // 开局 90 米纯直线：保证起步、第一个颜色段与首个障碍的判断稳定
+    TRACK.moves.push({ s0: 0, len: 90, x0: 0, y0: 0, dx: 0, dy: 0 });
+    TRACK.plannedS = 90;
+    ensureTrackAhead();
+  }
+
+  /**
+   * 按路径摆正一个赛道段：
+   * 段的两端分别落在路径的 far / near 采样点上，因此相邻段严格共享端点，
+   * 不会出现位置跳变；只有极小的角度差，靠 1.5% 的长度重叠隐藏。
+   */
+  function applySegmentTrack(s) {
+    const pNear = trackPointAtZ(s.near);
+    const pFar = trackPointAtZ(s.far);
+    // 段中心取两端的中点，保证盒子两端正好压在两段共享的端点上
+    s.group.position.x = (pNear.x + pFar.x) / 2;
+    s.group.position.y = (pNear.y + pFar.y) / 2;
+    // 让本地 +z 轴指向近端（镜头一侧），与原来的朝向保持一致
+    s.group.lookAt(
+      s.group.position.x + (pNear.x - pFar.x),
+      s.group.position.y + (pNear.y - pFar.y),
+      s.group.position.z + (s.near - s.far)
+    );
   }
 
   /* ==========================================================
@@ -2356,8 +2557,13 @@
     // 颜色分界线：段与段颜色不同的位置，贴一条亮色横条，方便远距离辨认
     const bSeam = new THREE.Mesh(GEO.unit, edgeMats[0]);
     const tSeam = new THREE.Mesh(GEO.unit, edgeMats[0]);
+    // 分界线的叠加辉光条：贴在分界线外侧，让交界处有一圈柔和光晕
+    const bSeamGlow = new THREE.Mesh(GEO.unit, seamGlowMat);
+    const tSeamGlow = new THREE.Mesh(GEO.unit, seamGlowMat);
     bSeam.visible = false;
     tSeam.visible = false;
+    bSeamGlow.visible = false;
+    tSeamGlow.visible = false;
 
     // 道具：护盾 / 复活球 / 磁吸，每段最多生成一个
     const pickupCore = new THREE.Mesh(GEO.pickupCore, new THREE.MeshBasicMaterial({ color: 0xff88cc, toneMapped: false }));
@@ -2371,7 +2577,7 @@
       bTickA, bTickB, tTickA, tTickB, bSpine, tSpine, bHanger, tHanger,
       laserBeam, laserEmitL, laserEmitR, rotRing,
       orbA, orbB, bPad, bPadGlow, bPadFrame, tPad, tPadGlow, tPadFrame,
-      bHoleMark, tHoleMark, bSeam, tSeam, pickupCore, pickupRing);
+      bHoleMark, tHoleMark, bSeam, tSeam, bSeamGlow, tSeamGlow, pickupCore, pickupRing);
     scene.add(group);
 
     return {
@@ -2381,7 +2587,7 @@
       bTickA, bTickB, tTickA, tTickB, bSpine, tSpine, bHanger, tHanger,
       laserBeam, laserEmitL, laserEmitR, rotRing,
       bPad, bPadGlow, bPadFrame, tPad, tPadGlow, tPadFrame,
-      bHoleMark, tHoleMark, bSeam, tSeam, orbNodes: [orbA, orbB],
+      bHoleMark, tHoleMark, bSeam, tSeam, bSeamGlow, tSeamGlow, orbNodes: [orbA, orbB],
       far: 0, near: 0, len: 0,
       colorBottom: 0, colorTop: 0,
       seamBottom: false, seamTop: false,
@@ -2443,7 +2649,8 @@
     s.tBar.position.set(0, CFG.halfH - CFG.barrierH / 2 - 0.1, 0);
 
     // --- 跑道边线：沿两侧边缘的一条细高光带 ---
-    const ED_W = 0.14, ED_H = 0.09;
+    // 4.0：略微加宽加厚，形成"双层灯带"中最内侧的一层，边界更清楚
+    const ED_W = 0.17, ED_H = 0.11;
     const ED_X = CFG.halfW - 0.5;   // 略靠内，侧视时能看到两条平行光线
 
     s.bEdgeL.material = edgeMats[s.colorBottom];
@@ -2501,17 +2708,17 @@
 
     // 护栏顶边灯带：朝小球一侧，是这层最直观的颜色标识
     s.bRailGlowL.material = edgeMats[s.colorBottom];
-    s.bRailGlowL.scale.set(RAIL_T * 2.1, 0.045, len * 0.995);
+    s.bRailGlowL.scale.set(RAIL_T * 2.1, 0.06, len * 0.995);
     s.bRailGlowL.position.set(-RAIL_X, -SURFACE_Y + RAIL_H + 0.01, 0);
     s.bRailGlowR.material = edgeMats[s.colorBottom];
-    s.bRailGlowR.scale.set(RAIL_T * 2.1, 0.045, len * 0.995);
+    s.bRailGlowR.scale.set(RAIL_T * 2.1, 0.06, len * 0.995);
     s.bRailGlowR.position.set(RAIL_X, -SURFACE_Y + RAIL_H + 0.01, 0);
 
     s.tRailGlowL.material = edgeMats[s.colorTop];
-    s.tRailGlowL.scale.set(RAIL_T * 2.1, 0.045, len * 0.995);
+    s.tRailGlowL.scale.set(RAIL_T * 2.1, 0.06, len * 0.995);
     s.tRailGlowL.position.set(-RAIL_X, SURFACE_Y - RAIL_H - 0.01, 0);
     s.tRailGlowR.material = edgeMats[s.colorTop];
-    s.tRailGlowR.scale.set(RAIL_T * 2.1, 0.045, len * 0.995);
+    s.tRailGlowR.scale.set(RAIL_T * 2.1, 0.06, len * 0.995);
     s.tRailGlowR.position.set(RAIL_X, SURFACE_Y - RAIL_H - 0.01, 0);
 
     // 周期性机械刻度：沿赛道每段放两道，形成节奏感（不做碰撞）
@@ -2600,18 +2807,26 @@
     }
 
     // --- 颜色分界线：贴在段近端、略高于跑道面的亮色横条 ---
+    // 4.0：统一使用近白青高亮 + 外圈叠加辉光，作为青/金之间"明确的视觉边缘"
     s.bSeam.visible = s.seamBottom;
+    s.bSeamGlow.visible = s.seamBottom;
     if (s.seamBottom) {
-      s.bSeam.material = edgeMats[s.colorBottom];
-      s.bSeam.scale.set(W, 0.12, 0.26);
-      s.bSeam.position.set(0, -SURFACE_Y + 0.06, len / 2 - 0.13);
+      s.bSeam.material = seamMat;
+      s.bSeam.scale.set(W, 0.16, 0.30);
+      s.bSeam.position.set(0, -SURFACE_Y + 0.07, len / 2 - 0.15);
+      // 辉光比主体更宽更薄，平铺在交界两侧，不遮挡路面颜色
+      s.bSeamGlow.scale.set(W * 1.02, 0.02, 1.15);
+      s.bSeamGlow.position.set(0, -SURFACE_Y + 0.012, len / 2 - 0.55);
     }
 
     s.tSeam.visible = s.seamTop;
+    s.tSeamGlow.visible = s.seamTop;
     if (s.seamTop) {
-      s.tSeam.material = edgeMats[s.colorTop];
-      s.tSeam.scale.set(W, 0.12, 0.26);
-      s.tSeam.position.set(0, SURFACE_Y - 0.06, len / 2 - 0.13);
+      s.tSeam.material = seamMat;
+      s.tSeam.scale.set(W, 0.16, 0.30);
+      s.tSeam.position.set(0, SURFACE_Y - 0.07, len / 2 - 0.15);
+      s.tSeamGlow.scale.set(W * 1.02, 0.02, 1.15);
+      s.tSeamGlow.position.set(0, SURFACE_Y - 0.012, len / 2 - 0.55);
     }
 
     // --- 加速带 / 弹跳板：贴在跑道面上的发光踏板（主体 + 辉光 + 白色线框） ---
@@ -2677,6 +2892,9 @@
       s.pickupCore.visible = false;
       s.pickupRing.visible = false;
     }
+
+    // 最后按 3D 路径摆正整段（弯道 / 坡道都在这里生效）
+    applySegmentTrack(s);
   }
 
   /**
@@ -2890,7 +3108,9 @@
   function nextSegmentLength() {
     const speed = Math.max(CFG.baseSpeed, state.speed);
     const seconds = 0.95 + Math.random() * 0.55;   // 每段约 0.95~1.5 秒
-    return Math.max(7, speed * seconds);
+    // 4.0：加上限 28 米。高速时赛道段太长会让弯道呈现明显折角，
+    // 限制长度后弯道更平滑；同时每段仍保持约 0.7 秒以上的反应时间。
+    return Math.max(7, Math.min(28, speed * seconds));
   }
 
   /** 回收跑到相机后面的赛道段 */
@@ -2912,6 +3132,10 @@
       s.group.position.z += dz;
     }
     state.spawnFarZ += dz;
+    // 世界前进等价于「路径里程」前进：赛道段的世界 z 与 shift 同步增加，
+    // 因此每段的里程 s = shift - z 保持不变，弯道形状不会在脚下变形
+    TRACK.shift += dz;
+    ensureTrackAhead();
     wallTex.offset.x += dz * 0.235;   // 网格与世界同步滚动
     scrollBackground(dz);             // 星空 / 隧道环同步滚动
     spawnAhead();
@@ -2953,6 +3177,7 @@
     /* --- 复活 / 道具增益 --- */
     lives: 0,                   // 本局剩余复活次数（任务 / 道具增加，上限 CFG.maxLives）
     shieldUntil: 0,             // 护盾到期时间戳（ms）。护盾期间撞墙/缺口/颜色不符都会被抵消
+    camOffsetX: 0,              // 相机横向跟随的平滑值（弯道时缓慢贴合赛道中心）
     magnetUntil: 0,             // 磁吸金球到期时间戳。生效时上下两层的金色光点都会被吸向小球
     slowUntil: 0,               // 减速道具到期时间戳。生效时世界推进速度降低
     invulnUntil: 0,             // 极短无敌帧截止时间戳：护盾吸收/复活后，让卡在身上的障碍直接穿过去
@@ -4229,12 +4454,12 @@
     container.classList.remove('flip');
     void container.offsetWidth;
     container.classList.add('flip');
-    spawnBurst(0, state.ballY, 0.2, COLORS[state.colorIdx], 7, 2.6, 0.24);
+    spawnBurst(ballWorldX, ballWorldY + state.ballY, 0.2, COLORS[state.colorIdx], 7, 2.6, 0.24);
     // 上下层之间拉出一条能量光点路径，明确提示“换到了哪一层”
     const fromY = state.ballY;
     for (let i = 1; i <= 3; i++) {
       const t = i / 4;
-      spawnBurst(0, fromY + (state.targetY - fromY) * t, 0.15, COLORS[state.colorIdx], 2, 1.1, 0.15);
+      spawnBurst(ballWorldX, ballWorldY + fromY + (state.targetY - fromY) * t, 0.15, COLORS[state.colorIdx], 2, 1.1, 0.15);
     }
     state.flipGlow = 1;
     // 翻转奖励：0.9 秒内连续按键不重复给分，避免无意义刷分
@@ -4254,7 +4479,7 @@
     state.colorIdx = 1 - state.colorIdx;
     applyColor(state.colorIdx);
     // 换色反馈：一小圈同色粒子 + 轻微闪光（不改变小球本体的即时颜色，保证判定清晰）
-    spawnBurst(0, state.ballY, 0.3, COLORS[state.colorIdx], 6, 2.2, 0.2);
+    spawnBurst(ballWorldX, ballWorldY + state.ballY, 0.3, COLORS[state.colorIdx], 6, 2.2, 0.2);
     flashEl.classList.add('soft');
     setTimeout(() => flashEl.classList.remove('soft'), 120);
     sfxColor();
@@ -4328,7 +4553,7 @@
     comboEl.classList.add('pop');
 
     // 收集反馈：金色粒子爆开 + 分数飘字
-    spawnBurst(0, state.ballY, 0.6, 0xffd48a, 8, 3.0, 0.26);
+    spawnBurst(ballWorldX, ballWorldY + state.ballY, 0.6, 0xffd48a, 8, 3.0, 0.26);
     floatText('+1');
 
     tone(880 + Math.min(state.orbs, 12) * 55, 0.09, 'triangle', 0.045, 1300);
@@ -4372,7 +4597,7 @@
     }
 
     // 拾取反馈：道具颜色粒子爆开
-    spawnBurst(0, state.ballY + 0.2, 0.6, burstColor, 12, 3.4, 0.3);
+    spawnBurst(ballWorldX, ballWorldY + state.ballY + 0.2, 0.6, burstColor, 12, 3.4, 0.3);
 
     // 道具拾取 HUD 提示（约 1.2 秒自动消失）
     // 磁吸文案里带了内联 SVG 图标，因此用 innerHTML 渲染（内容均为固定常量，无外部输入）
@@ -4854,6 +5079,12 @@
     for (let i = 0; i < segments.length; i++) recycleSegment(segments[i]);
     segments.length = 0;
 
+    // 重置 3D 赛道走向：每局都会生成不同的弯道 / 坡道组合
+    resetTrack();
+    ballWorldX = 0;
+    ballWorldY = 0;
+    state.camOffsetX = 0;
+
     state.speed = CFG.baseSpeed;
     state.time = 0;
     state.distance = 0;
@@ -5192,7 +5423,7 @@
     warnEl.classList.remove('on');
     resetCombo();              // 撞击 / 颜色不符：连击立即归零
     // 死亡演出：红色粒子爆开 + 停止 BGM + 每日任务落盘
-    spawnBurst(0, state.ballY, 0.5, 0xff6a8a, 18, 5.0, 0.34);
+    spawnBurst(ballWorldX, ballWorldY + state.ballY, 0.5, 0xff6a8a, 18, 5.0, 0.34);
     saveDaily();
     setBgmActive(false);
 
@@ -5289,6 +5520,12 @@
   /* ==========================================================
      十三、每帧更新
      ========================================================== */
+  /* 小球当前所处的赛道世界偏移：弯道改变 x、坡道改变 y。
+     小球本体、拖尾、护盾 / 磁吸环、爆发粒子都统一使用这两个值，
+     保证所有特效都贴在弯曲后的赛道上，不会飘到错误位置。 */
+  let ballWorldX = 0;
+  let ballWorldY = 0;
+
   function update(dt) {
     // 暂停时冻结一切逻辑（渲染仍在进行，画面保持静止）
     if (state.mode === 'paused') return;
@@ -5351,6 +5588,26 @@
     const dz = (playing && !frozen) ? spd * dt : 0;
     if (dz > 0) scrollWorld(dz);
 
+    /* --- 2.1 计算小球在当前弯道 / 坡道上的世界偏移 ---
+       用所在赛道段两端的路径采样点做线性插值：段渲染成直线盒子，
+       小球落在同一条直线上，因此视觉上永远压在跑道正中，不会偏出轨道。 */
+    const curSeg = currentSegment();
+    if (curSeg) {
+      const pNear = trackPointAtZ(curSeg.near);
+      const pFar = trackPointAtZ(curSeg.far);
+      const k = (0 - curSeg.far) / (curSeg.near - curSeg.far);
+      ballWorldX = pFar.x + (pNear.x - pFar.x) * k;
+      ballWorldY = pFar.y + (pNear.y - pFar.y) * k;
+    } else {
+      const p0 = trackPointAtZ(0);
+      ballWorldX = p0.x;
+      ballWorldY = p0.y;
+    }
+    // 相机横向跟随做二次平滑，避免换段瞬间的角度差带来轻微横跳
+    state.camOffsetX += (ballWorldX - state.camOffsetX) * Math.min(1, dt * 6);
+    // 背景（隧道环 / 侧壁 / 星空）跟随赛道弯曲与高度变化
+    updateTrackEnvironment();
+
     /* --- 3. 小球纵向运动：阻尼弹簧 + 触面回弹 + 弹性形变 --- */
     state.targetY = state.gravity * BALL_REST_Y;
 
@@ -5390,17 +5647,17 @@
     // 压扁时让球底贴住跑道，避免看起来悬空
     const anchor = CFG.ballR * (1 - sy) * (state.gravity < 0 ? -1 : 1);
 
-    ballSprite.position.set(0, state.ballY + anchor, 0);
+    ballSprite.position.set(ballWorldX, ballWorldY + state.ballY + anchor, 0);
     ballSprite.scale.set(CFG.ballR * 2 * sxz, CFG.ballR * 2 * sy, 1);
-    ballGlow.position.set(0, state.ballY, 0);
+    ballGlow.position.set(ballWorldX, ballWorldY + state.ballY, 0);
     // 高光点随球移动，偏向镜头一侧（+X）并略偏上，模拟球面反光
-    ballSpec.position.set(0.42 * sxz, state.ballY + anchor + 0.26 * sy, 0.36);
+    ballSpec.position.set(ballWorldX + 0.42 * sxz, ballWorldY + state.ballY + anchor + 0.26 * sy, 0.36);
 
     // 护盾光环：护盾生效时跟随小球，3 面小盾牌绕水平轴公转并轻微呼吸（缩放）
     const shieldActive = playing && !state.revivePhase && performance.now() < state.shieldUntil;
     shieldRing.visible = shieldActive;
     if (shieldActive) {
-      shieldRing.position.set(0, state.ballY, 0);
+      shieldRing.position.set(ballWorldX, ballWorldY + state.ballY, 0);
       shieldRing.rotation.y += dt * 1.2;   // 绕 Y 轴旋转 = 水平方向环绕小球
       const pulse = 1 + Math.sin(performance.now() * 0.005) * 0.07;
       shieldRing.scale.setScalar(pulse);
@@ -5410,7 +5667,7 @@
     const magnetActive = playing && !state.revivePhase && performance.now() < state.magnetUntil;
     magnetRing.visible = magnetActive;
     if (magnetActive) {
-      magnetRing.position.set(0, state.ballY, 0);
+      magnetRing.position.set(ballWorldX, ballWorldY + state.ballY, 0);
       magnetRing.rotation.y -= dt * 1.2;
       const mpulse = 1 + Math.sin(performance.now() * 0.005 + 1.4) * 0.07;
       magnetRing.scale.setScalar(mpulse);
@@ -5437,7 +5694,7 @@
     } else {
       const skc = skinColor();
       skinShell.material.color.setHex(skc);
-      skinShell.position.set(0, state.ballY + anchor, 0);
+      skinShell.position.set(ballWorldX, ballWorldY + state.ballY + anchor, 0);
       const breathe = 0.16 + Math.sin(performance.now() * 0.008) * 0.05;
       skinShell.material.opacity = breathe;
       skinShell.scale.setScalar(4.1 + Math.sin(performance.now() * 0.006) * 0.25);
@@ -5589,7 +5846,7 @@
             } else {
               // 加速带：短暂提速 + 金色粒子 + 边缘速度光（速度光由主循环按速度自动增强）
               state.boostTime = 1.15;
-              spawnBurst(0, state.ballY, 0.4, 0xffe39a, 10, 3.6, 0.28);
+              spawnBurst(ballWorldX, ballWorldY + state.ballY, 0.4, 0xffe39a, 10, 3.6, 0.28);
               tone(520, 0.16, 'square', 0.042, 1040);
             }
           }
@@ -5674,7 +5931,8 @@
     glowMats[0].opacity = neonPulse;
     glowMats[1].opacity = neonPulse;
 
-    const camTargetY = 2.0 + state.ballY * 0.1;
+    // 相机垂直跟随：叠加赛道的坡道高度，上坡抬高、下坡降低
+    const camTargetY = 2.0 + ballWorldY + state.ballY * 0.1;
     camera.position.y += (camTargetY - camera.position.y) * Math.min(1, dt * 5);
 
     // 高速阶段的轻微镜头震动：只在约 55% 以上速度出现，幅度很小，
@@ -5684,9 +5942,18 @@
 
     const shake = state.shake;
     state.shake *= Math.pow(0.02, dt);
-    camera.position.x = 12.2 + (Math.random() - 0.5) * shake * 0.55;
+    // 相机横向跟随弯道中心（camOffsetX 做过平滑），左右转弯时视角整体平移
+    camera.position.x = 12.2 + state.camOffsetX + (Math.random() - 0.5) * shake * 0.55;
     camera.position.y += (Math.random() - 0.5) * shake * 0.45;
-    camera.lookAt(-0.9, -0.3 + state.ballY * 0.12, -11.5);
+
+    // 视线落点取"小球前方 11.5 米"的赛道路径点：
+    // 弯道时视线会提前拐向弯道内侧，坡道时会随坡度抬高/降低
+    const lookPt = trackPointAtZ(-11.5);
+    camera.lookAt(-0.9 + lookPt.x, -0.3 + lookPt.y + state.ballY * 0.12, -11.5);
+
+    // 弯道轻微倾斜：幅度限制在 ±2°，只做体感提示，不会让玩家眩晕
+    const bank = Math.max(-0.035, Math.min(0.035, -(lookPt.x - ballWorldX) * 0.010));
+    if (Math.abs(bank) > 0.0005) camera.rotateZ(bank);
 
     // 竖屏用更宽的基础视野（78°），横屏 66°；再叠加速度感。
     // FOV 直接跟随实际速度扩张，并限制在 88° 以内，避免竖屏边缘过度拉伸
