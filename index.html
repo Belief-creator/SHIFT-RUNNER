@@ -1889,7 +1889,7 @@
      分界线是"两种颜色的明确边缘"，所以不跟随某一侧颜色，保持中性高亮 */
   const seamMat = new THREE.MeshBasicMaterial({ color: 0xeafffb, toneMapped: false });
   const seamGlowMat = new THREE.MeshBasicMaterial({
-    color: 0xbdfcff, transparent: true, opacity: 0.30,
+    color: 0xffffff, transparent: true, opacity: 0.50,
     blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
   });
 
@@ -3211,21 +3211,23 @@
     s.bSeamGlow.visible = s.seamBottom;
     if (s.seamBottom) {
       s.bSeam.material = seamMat;
-      s.bSeam.scale.set(W, 0.16, 0.30);
-      s.bSeam.position.set(0, -SURFACE_Y + 0.07, len / 2 - 0.15);
-      // 辉光比主体更宽更薄，平铺在交界两侧，不遮挡路面颜色
-      s.bSeamGlow.scale.set(W * 1.02, 0.02, 1.15);
-      s.bSeamGlow.position.set(0, -SURFACE_Y + 0.012, len / 2 - 0.55);
+      // 加高加厚：侧视 / 斜俯视下都能看到一条明确的白色分界带
+      s.bSeam.scale.set(W, 0.24, 0.42);
+      s.bSeam.position.set(0, -SURFACE_Y + 0.12, len / 2 - 0.18);
+      // 辉光平铺在交界两侧，让白线外圈有一层柔光
+      s.bSeamGlow.scale.set(W * 1.02, 0.025, 1.30);
+      s.bSeamGlow.position.set(0, -SURFACE_Y + 0.015, len / 2 - 0.60);
     }
 
     s.tSeam.visible = s.seamTop;
     s.tSeamGlow.visible = s.seamTop;
     if (s.seamTop) {
       s.tSeam.material = seamMat;
-      s.tSeam.scale.set(W, 0.16, 0.30);
-      s.tSeam.position.set(0, SURFACE_Y - 0.07, len / 2 - 0.15);
-      s.tSeamGlow.scale.set(W * 1.02, 0.02, 1.15);
-      s.tSeamGlow.position.set(0, SURFACE_Y - 0.012, len / 2 - 0.55);
+      // 上层跑道从下方观看：分界线向下多探出一些，避免贴着顶面看不见
+      s.tSeam.scale.set(W, 0.24, 0.42);
+      s.tSeam.position.set(0, SURFACE_Y - 0.12, len / 2 - 0.18);
+      s.tSeamGlow.scale.set(W * 1.02, 0.025, 1.30);
+      s.tSeamGlow.position.set(0, SURFACE_Y - 0.015, len / 2 - 0.60);
     }
 
     // --- 加速带 / 弹跳板：贴在跑道面上的发光踏板（主体 + 辉光 + 白色线框） ---
