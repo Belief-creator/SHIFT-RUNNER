@@ -2447,7 +2447,7 @@
   /**
    * 按路径摆正一个赛道段：
    * 段的两端分别落在路径的 far / near 采样点上，因此相邻段严格共享端点，
-   * 不会出现位置跳变；只有极小的角度差，靠 1.5% 的长度重叠隐藏。
+   * 不会出现位置跳变；相邻段之间只有很小的角度差，接缝几乎不可见。
    */
   function applySegmentTrack(s) {
     const pNear = trackPointAtZ(s.near);
