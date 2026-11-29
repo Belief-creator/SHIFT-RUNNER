@@ -457,6 +457,15 @@
   .set-row label{flex:1;font-size:12px;letter-spacing:.1em;color:#dff2f0;}
   .set-row output{width:38px;text-align:right;font-size:11px;color:#ffd88f;font-variant-numeric:tabular-nums;}
   .set-row input[type=range]{flex:1.5;height:20px;accent-color:#2ed3be;}
+  /* 语言下拉：与设置页其余控件保持同一套深色科幻风格 */
+  .set-select{
+    flex:1.2;height:32px;padding:0 10px;border-radius:8px;
+    background:rgba(6,16,22,.9);color:#dff6ff;
+    border:1px solid rgba(87,201,193,.35);
+    font-family:inherit;font-size:12px;letter-spacing:.06em;
+    outline:none;cursor:pointer;
+  }
+  .set-select option{background:#0a141c;color:#dff6ff;}
 
   /* ============ 飘字 / 速度感 / 翻转镜头反馈 ============ */
   #floatLayer{position:fixed;inset:0;z-index:9;pointer-events:none;overflow:hidden;}
@@ -1192,6 +1201,14 @@
           <label for="btnMute">总静音</label>
           <button class="btn ghost" id="btnMute" type="button">关闭</button>
         </div>
+        <!-- 语言切换：简体中文 / English，选择后立即生效并持久化 -->
+        <div class="set-row">
+          <label for="langSelect">语言 / Language</label>
+          <select class="set-select" id="langSelect">
+            <option value="zh">简体中文</option>
+            <option value="en">English</option>
+          </select>
+        </div>
       </div>
       <button class="btn ghost" id="settingsBack" type="button">返回主页</button>
     </div>
@@ -1293,6 +1310,237 @@
   // 之后再读 window.location.hash 就读不到了，所以必须在最开始存一份，
   // 用于判断本次是否从「忘记密码」邮件的重置链接进入
   const pageLoadHash = window.location.hash;
+
+  /* ==========================================================
+     多语言（简体中文 / English）
+     ----------------------------------------------------------
+     以「中文原文」为键：t() 处理代码里动态拼接的文本，
+     localizeDom() 处理页面中静态文本与列表项的整段文本。
+     切换语言后立即重排当前界面，并持久化到 localStorage。
+     ========================================================== */
+  const LANG_KEY = 'sr_lang_v1';
+  let SR_LANG = 'zh';
+  try { if (localStorage.getItem(LANG_KEY) === 'en') SR_LANG = 'en'; } catch (e) {}
+
+  const EN_TEXT = {
+    // ---- HUD / 游戏内 ----
+    '分': 'PTS',
+    '核心颜色 ·': 'CORE COLOR ·',
+    '下层': 'BOTTOM',
+    '上层': 'TOP',
+    '里程': 'DIST',
+    '目标': 'GOAL',
+    '连击': 'COMBO',
+    '翻转重力': 'FLIP GRAVITY',
+    '切换颜色': 'SWITCH COLOR',
+    '静音': 'MUTE',
+    '暂停': 'PAUSE',
+    '护盾': 'SHIELD',
+    '磁吸': 'MAGNET',
+    '减速': 'SLOW',
+    '🛡 护盾': '🛡 SHIELD',
+    '⏱ 减速': '⏱ SLOW',
+    '颜色不符 · 越线即失败': 'WRONG COLOR · CROSS THE LINE = FAIL',
+    '颜色不符': 'WRONG COLOR',
+    '跌落': 'FELL',
+    '撞上障碍': 'HIT AN OBSTACLE',
+    '被激光击中': 'HIT BY A LASER',
+    '被能量环切断': 'CUT BY THE ENERGY RING',
+    '热 身': 'WARM UP',
+    '断 裂': 'FRACTURE',
+    '加 速': 'BOOST',
+    '弹 跳': 'BOUNCE',
+    '极 限': 'EXTREME',
+    '🛡 护盾激活！': '🛡 SHIELD ACTIVE!',
+    '磁吸激活！': 'MAGNET ACTIVE!',
+    '⏱ 时间减速！': '⏱ TIME SLOW!',
+    '♥ 复活 + 护盾 3s': '♥ REVIVE + SHIELD 3s',
+    '超过上一局！': 'NEW BEST!',
+    '🛡 任务奖励：开局护盾': '🛡 TASK REWARD: START SHIELD',
+    '🛡 护盾抵消 · 颜色已同步': '🛡 SHIELD ABSORBED · COLOR SYNCED',
+    '🛡 护盾吸收！': '🛡 SHIELD ABSORBED!',
+    '♥ 获得复活机会！': '♥ EXTRA LIFE!',
+    '♥ 复活中…': '♥ REVIVING…',
+    '解锁': 'Unlocked',
+    '项新成就': 'new achievements',
+
+    // ---- 登录 / 主页 ----
+    '重 力 双 轨': 'GRAVITY DUO',
+    '登录后成绩才会记在你自己名下': 'Log in so your scores are saved to your account',
+    '昵称（最多 12 字，别人会看到）': 'Nickname (max 12 chars, public)',
+    '邮箱': 'Email',
+    '密码（至少 6 位）': 'Password (at least 6 chars)',
+    '再次输入新密码': 'Re-enter new password',
+    '登 录': 'LOG IN',
+    '注 册': 'SIGN UP',
+    '忘 记 密 码': 'FORGOT PASSWORD',
+    '设置新密码': 'SET NEW PASSWORD',
+    '忘记密码？': 'Forgot password?',
+    '还没有账号？去注册': 'No account? Sign up',
+    '已有账号？去登录': 'Have an account? Log in',
+    '返回登录': 'Back to login',
+    '你好，': 'Hello, ',
+    '玩家': 'Player',
+    '退出登录': 'Log out',
+    '金币': 'Coins',
+    '碎片': 'Shards',
+    '排名': 'RANK',
+    '得分': 'SCORE',
+    '距离': 'DIST',
+    '云端已连接': 'Cloud connected',
+    '云端连接失败': 'Cloud connection failed',
+    '正在重新连接云端…': 'Reconnecting to cloud…',
+    '正在连接云端…': 'Connecting to cloud…',
+    '重新连接': 'Reconnect',
+    '闯 关 模 式': 'CAMPAIGN',
+    '固定关卡 · 星级挑战': 'Fixed levels · star challenges',
+    '已通关': 'Cleared',
+    '无 尽 模 式': 'ENDLESS',
+    '速度递增 · 冲击排行榜': 'Ever faster · climb the ranking',
+    '个人最佳': 'Best',
+    '排 行 榜': 'RANKING',
+    '成 就': 'ACHIEVEMENTS',
+    '皮 肤': 'SKINS',
+    '每日任务': 'DAILY',
+    '设 置': 'SETTINGS',
+    '翻转重力，在上下两层跑道间切换': 'to flip gravity between the two tracks',
+    '切换小球颜色（青 / 金）': 'to switch the ball color (cyan / gold)',
+    '越线或落地时，小球颜色必须与所在跑道一致，否则立即失败': 'Cross a line or land with the wrong color and you fail instantly',
+    '避开红色斜纹墙与断裂缺口；金色光点加分，金 / 紫踏板分别加速与换层': 'Avoid red walls and broken gaps; gold orbs score; gold / purple pads boost you or switch layers',
+
+    // ---- 各功能页 ----
+    '跑满目标距离即通关，收集光点越多星级越高': 'Reach the target distance to clear; more orbs mean more stars',
+    '无 尽 排 行 榜': 'ENDLESS RANKING',
+    '按实际得分排名 · 同分依次比较光点与距离': 'Ranked by score · ties by orbs, then distance',
+    '云端暂时无法连接，请检查网络后重试。': 'Cloud is unreachable. Check your network and retry.',
+    '重新加载': 'RELOAD',
+    '成 就 里 程 碑': 'MILESTONES',
+    '达成条件后永久解锁，进度保存在本机': 'Permanent unlocks · progress saved on this device',
+    '小 球 皮 肤': 'BALL SKINS',
+    '只改变外观，不影响任何属性': 'Cosmetic only — no stat changes',
+    '每 日 任 务': 'DAILY TASKS',
+    '每天 0 点刷新，进度自动保存': 'Resets daily at 00:00 · progress saved automatically',
+    '音量独立控制 · 设置自动保存': 'Independent volumes · settings saved automatically',
+    '背景音乐': 'Music',
+    '游戏音效': 'Sound FX',
+    '总静音': 'Mute all',
+    '关闭': 'Off',
+    '开启': 'On',
+    '已解锁': 'Unlocked',
+    '未解锁': 'Locked',
+    '使用中': 'Equipped',
+    '装 备': 'EQUIP',
+    '已领取': 'Claimed',
+    '领 取': 'CLAIM',
+    '进行中': 'In progress',
+    '加载中…': 'Loading…',
+    '展示上次缓存的榜单': 'Showing the cached ranking',
+    '未上榜': 'Not ranked',
+    '历史最高': 'Best',
+    '新纪录！🔥': 'NEW RECORD! 🔥',
+    '本 局 解 锁': 'UNLOCKED THIS RUN',
+    '跑动距离': 'Distance',
+    '最高速度': 'Top speed',
+    '最高连击': 'Best combo',
+    '光点': 'Orbs',
+    '重力翻转': 'Gravity flips',
+    '使用道具': 'Pickups used',
+    '存活时间': 'Survived',
+    '再 来 一 局': 'PLAY AGAIN',
+    '查看排行榜': 'VIEW RANKING',
+    '返回主页': 'HOME',
+    '空格 / 回车 快速重开': 'SPACE / ENTER to restart quickly',
+    '游戏已暂停': 'Game paused',
+    '按 P / Esc 或点击「继续游戏」恢复': 'Press P / Esc or tap Resume',
+    '继 续 游 戏': 'RESUME',
+    '重新开始': 'Restart',
+    '关 卡 完 成': 'LEVEL CLEAR',
+    '下 一 关': 'NEXT LEVEL',
+    '再 来 一 次': 'TRY AGAIN',
+
+    // ---- 关卡名 ----
+    '起跑线': 'Start Line',
+    '双色弯道': 'Two-Tone Curve',
+    '断裂区': 'Fracture Zone',
+    '加速带': 'Boost Strip',
+    '极限回廊': 'Extreme Corridor',
+    '长夜': 'Long Night',
+    '断层峡谷': 'Fault Canyon',
+    '疾风隧道': 'Gale Tunnel',
+    '深渊': 'Abyss',
+    '终局之门': 'Final Gate',
+
+    // ---- 成就 ----
+    '百米起步': 'First Hundred', '一局内分数达到 100': 'Score 100 in one run',
+    '半程冲刺': 'Halfway Dash', '一局内分数达到 500': 'Score 500 in one run',
+    '千分达成': 'Thousand Club', '一局内分数达到 1000': 'Score 1000 in one run',
+    '极速狂飙': 'Overdrive', '一局内分数达到 2000': 'Score 2000 in one run',
+    '连击大师': 'Combo Master', '单局最高连击达到 20': 'Reach a 20 combo in one run',
+    '连击狂人': 'Combo Maniac', '单局最高连击达到 50': 'Reach a 50 combo in one run',
+    '新纪录猎人': 'Record Hunter', '达成累计 5 次新纪录': 'Set 5 new personal records',
+    '翻转自如': 'Flip Master', '单局翻转重力 30 次': 'Flip gravity 30 times in one run',
+    '十连躲避': 'Ten Dodges', '连续通过 10 个障碍': 'Clear 10 obstacles in a row',
+    '光点猎手': 'Orb Hunter', '单局收集 50 个光点': 'Collect 50 orbs in one run',
+    '无尽行者': 'Endless Walker', '无尽模式分数达到 1000': 'Score 1000 in endless mode',
+    '全关通关': 'Completionist', '解锁全部闯关关卡': 'Unlock every campaign level',
+
+    // ---- 皮肤 ----
+    '青金核心': 'Cyan-Gold Core', '经典外观 · 默认拥有': 'Classic look · owned by default',
+    '火焰拖尾': 'Flame Trail', '累计跑满 2000 米解锁': 'Unlock at 2000 m total distance',
+    '闪电拖尾': 'Lightning Trail', '最高连击达到 30 解锁': 'Unlock at a 30 combo',
+    '能量核心': 'Energy Core', '解锁 4 个成就后可用': 'Available after 4 achievements',
+    '棱镜光环': 'Prism Halo', '消耗 30 皮肤碎片解锁': 'Unlock for 30 skin shards',
+
+    // ---- 每日任务 / 任务 ----
+    '累计跑完 1000 米': 'Run 1000 m in total',
+    '成功翻转重力 30 次': 'Flip gravity 30 times',
+    '收集 50 个光点': 'Collect 50 orbs',
+    '达到 20 连击': 'Reach a 20 combo',
+    '无尽模式存活 2 分钟': 'Survive 2 minutes in endless mode',
+    '跑满 500 米': 'Run 500 m',
+    '一局吃 15 个光点': 'Collect 15 orbs in one run',
+    '连击到 10 倍': 'Reach a 10 combo',
+    '一局吃 3 个道具': 'Use 3 pickups in one run',
+    '复活次数 +1': '+1 Revive',
+    '复活次数上限 +1': '+1 Revive cap',
+    '本局初始护盾': 'Start with a shield',
+    '开局自带护盾': 'Start with a shield',
+    '次': '×',
+  };
+
+  /** 动态文本翻译（精确匹配，未收录的文本保持中文） */
+  function t(zh) {
+    return SR_LANG === 'en' ? (EN_TEXT[zh] || zh) : zh;
+  }
+
+  /**
+   * 翻译一棵 DOM 子树里的文本节点（精确匹配）。
+   * 记录每个节点的中文原文，切回中文时可以还原。
+   */
+  function localizeDom(root) {
+    if (!root) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+      const raw = node.nodeValue;
+      const key = raw.trim();
+      if (!key) continue;
+      if (SR_LANG === 'en') {
+        const en = EN_TEXT[key];
+        if (en) {
+          node.__zh = raw;          // 记住中文原文
+          node.__en = en;
+          node.nodeValue = raw.replace(key, en);
+        }
+      } else if (node.__zh && node.__en && raw.trim() === node.__en) {
+        node.nodeValue = node.__zh; // 还原中文
+        node.__zh = '';
+        node.__en = '';
+      }
+    }
+  }
+
 
   /* three.js 加载策略：优先同源 vendor 目录（移动端/国内网络访问 jsdelivr 经常超时），
      失败后依次降级到其它公共 CDN，避免整个游戏卡死在加载页 */
@@ -3803,7 +4051,7 @@
     if (state === 'ok') cloudStatus.classList.add('ok');
     else if (state === 'fail') cloudStatus.classList.add('fail');
     else cloudStatus.classList.add('busy');
-    cloudStatusTxt.textContent = msg || (
+    cloudStatusTxt.textContent = msg || t(
       state === 'ok' ? '云端已连接' :
       state === 'fail' ? '云端连接失败' :
       state === 'reconnecting' ? '正在重新连接云端…' : '正在连接云端…'
@@ -4185,6 +4433,8 @@
     // 有覆盖层时收起游戏 HUD，进入游戏时（id 为 null）再显示
     document.getElementById('hud').classList.toggle('off', !!id);
     document.getElementById('touch').classList.toggle('off', !!id);
+    // 已显示英文时，对新出现的界面文本做一次翻译（列表 / 说明等静态内容）
+    if (id) localizeDom(document.getElementById(id));
   }
 
   /** 渲染主页信息（昵称、通关数、个人最佳、等级 / 金币 / 碎片） */
@@ -4192,8 +4442,8 @@
     helloName.textContent = playerName || '玩家';
     const p = loadProgress();
     const cleared = Object.keys(p.stars || {}).length;
-    campaignMeta.textContent = '已通关 ' + cleared + ' / ' + LEVELS.length;
-    endlessMeta.textContent = '个人最佳 ' + playerBest() + ' 分';
+    campaignMeta.textContent = t('已通关') + ' ' + cleared + ' / ' + LEVELS.length;
+    endlessMeta.textContent = t('个人最佳') + ' ' + playerBest() + ' ' + t('分');
 
     // 等级 / 经验 / 货币
     const prog = loadProgressData();
@@ -4206,7 +4456,7 @@
 
     // 成就入口顺带显示解锁进度，方便一眼看到还剩几个
     const got = Object.keys(prog.medals).length;
-    openMedals.textContent = '成 就 ' + got + '/' + MEDALS.length;
+    openMedals.textContent = t('成 就') + ' ' + got + '/' + MEDALS.length;
   }
 
   /* ---------- 账号：邮箱 + 密码（Supabase Auth） ---------- */
@@ -4460,7 +4710,7 @@
         '<div class="lv-no">LV ' + lv.id + '</div>' +
         '<div class="lv-main">' +
           '<div class="lv-name">' + lv.name + '</div>' +
-          '<div class="lv-goal">目标 ' + lv.target + ' M</div>' +
+          '<div class="lv-goal">' + t('目标') + ' ' + lv.target + ' M</div>' +
           (stars ? '<div class="lv-stars">' + '★'.repeat(stars) +
             '<span style="opacity:.18">' + '★'.repeat(3 - stars) + '</span></div>' : '') +
         '</div>' +
@@ -4505,7 +4755,7 @@
       boardMe.innerHTML =
         '<div class="bm-rank">#' + (myIdx + 1) + '</div>' +
         '<div><div class="bm-name">' + esc(r.name || playerName || '我') + '</div>' +
-        '<div class="bm-meta">距离 ' + fmtDistance(r) + ' · 光点 ' + r.pts + '</div></div>' +
+        '<div class="bm-meta">' + t('距离') + ' ' + fmtDistance(r) + ' · ' + t('光点') + ' ' + r.pts + '</div></div>' +
         '<div class="bm-score">' + r.score + '<small>分</small></div>' +
         '<div class="bm-dist">' + fmtDistance(r) + '</div>' +
         '<div class="bm-pts">' + r.pts + '</div>';
@@ -4513,7 +4763,7 @@
       boardMe.innerHTML =
         '<div class="bm-rank">—</div>' +
         '<div><div class="bm-name">' + esc(playerName || '我') + '</div>' +
-        '<div class="bm-meta">未上榜 · 最佳 ' + playerBest() + ' 分</div></div>' +
+        '<div class="bm-meta">' + t('未上榜') + ' · ' + t('个人最佳') + ' ' + playerBest() + ' ' + t('分') + '</div></div>' +
         '<div class="bm-score">—</div><div class="bm-dist">—</div><div class="bm-pts">—</div>';
     }
   }
@@ -4537,7 +4787,7 @@
 
     const head = document.createElement('div');
     head.className = 'board-row head';
-    head.innerHTML = '<div>排名</div><div>玩家</div><div>得分</div><div>距离</div><div>光点</div>';
+    head.innerHTML = '<div>' + t('排名') + '</div><div>' + t('玩家') + '</div><div>' + t('得分') + '</div><div>' + t('距离') + '</div><div>' + t('光点') + '</div>';
     boardList.appendChild(head);
 
     const myKey = myBoardKey();
@@ -4547,9 +4797,9 @@
       const dist = fmtDistance(r);
       row.innerHTML =
         '<div class="bi-rank">' + (i + 1) + '</div>' +
-        '<div class="bi-player"><div class="bi-name">' + esc(r.name || '玩家') + '</div>' +
-        '<div class="bi-sub">距离 ' + dist + ' · 光点 ' + r.pts + '</div></div>' +
-        '<div class="bi-score">' + r.score + '<small>分</small></div>' +
+        '<div class="bi-player"><div class="bi-name">' + esc(r.name || t('玩家')) + '</div>' +
+        '<div class="bi-sub">' + t('距离') + ' ' + dist + ' · ' + t('光点') + ' ' + r.pts + '</div></div>' +
+        '<div class="bi-score">' + r.score + '<small>' + t('分') + '</small></div>' +
         '<div class="bi-dist">' + dist + '</div>' +
         '<div class="bi-pts">' + r.pts + '</div>';
       boardList.appendChild(row);
@@ -4609,7 +4859,7 @@
     if (performance.now() < state.inputLockUntil) return false;   // 重开 / 复活后的短暂输入屏蔽
     state.gravity *= -1;
     state.targetY = state.gravity * BALL_REST_Y;
-    if (laneTag) laneTag.textContent = state.gravity < 0 ? '下层' : '上层';
+    if (laneTag) laneTag.textContent = t(state.gravity < 0 ? '下层' : '上层');
     state.squash = -0.22;    // 起跳瞬间轻微拉长，落地再压扁
     state.squashVel = -2.5;
     // 本局统计 + 每日任务：翻转次数
@@ -4673,7 +4923,7 @@
     if (state.combo >= 2) {
       comboEl.classList.add('on');
       comboMult.textContent = '×' + mult.toFixed(1);
-      comboTxt.textContent = '连击 ' + state.combo;
+      comboTxt.textContent = t('连击') + ' ' + state.combo;
       if (mult !== lastComboMult) {
         comboEl.classList.remove('bump');
         void comboEl.offsetWidth;     // 强制重排以重启动画
@@ -4744,20 +4994,20 @@
     let burstColor = 0x7ec8ff;
     if (type === 'shield') {
       state.shieldUntil = now + CFG.shieldDurMs;
-      label = '🛡 护盾激活！';
+      label = t('🛡 护盾激活！');
       burstColor = 0x7ec8ff;
     } else if (type === 'magnet') {
       state.magnetUntil = now + CFG.magnetDurMs;
-      label = MAGNET_ICON_SVG + ' 磁吸激活！';
+      label = MAGNET_ICON_SVG + ' ' + t('磁吸激活！');
       burstColor = 0xffd27a;
     } else if (type === 'slow') {
       state.slowUntil = now + CFG.slowDurMs;
-      label = '⏱ 时间减速！';
+      label = t('⏱ 时间减速！');
       burstColor = 0xb9a2ff;
     } else if (type === 'life') {
       // 复活球：加上限到 lives，上限 CFG.maxLives（防无限续命）
       state.lives = Math.min(CFG.maxLives, state.lives + CFG.pickupLifeBonus);
-      label = '♥ 获得复活机会！';
+      label = t('♥ 获得复活机会！');
       burstColor = 0xff7abf;
       tone(720, 0.12, 'triangle', 0.05, 1080);
       setTimeout(() => tone(1080, 0.14, 'triangle', 0.05, 1440), 85);
@@ -5067,7 +5317,9 @@
         (claimed ? '已领取' : (done ? '领 取' : '进行中')) + '</button></div>';
       dailyList.appendChild(row);
     }
-    if (dailyNote) dailyNote.textContent = '每天 0 点刷新 · 已完成 ' + doneCount + ' / ' + DAILY_TASKS.length;
+    if (dailyNote) dailyNote.textContent = SR_LANG === 'en'
+      ? 'Resets daily · Completed ' + doneCount + ' / ' + DAILY_TASKS.length
+      : '每天 0 点刷新 · 已完成 ' + doneCount + ' / ' + DAILY_TASKS.length;
     if (!dailyList._bound) {
       dailyList._bound = true;
       dailyList.addEventListener('click', (e) => {
@@ -5168,7 +5420,7 @@
   /** 显示新阶段提示 */
   function showStage(st) {
     stageNum.textContent = 'STAGE ' + st;
-    stageName.textContent = STAGE_NAMES[st - 1] || '极 限';
+    stageName.textContent = t(STAGE_NAMES[st - 1] || '极 限');
     stageEl.classList.add('on');
     clearTimeout(stageTimer);
     stageTimer = setTimeout(() => stageEl.classList.remove('on'), 1800);
@@ -5181,7 +5433,7 @@
 
   /** 在屏幕正中央弹一条提示（约 0.8 秒后自动淡出） */
   function showMilestone(text) {
-    msText.textContent = text;
+    msText.textContent = t(text);
     msEl.classList.remove('on');
     void msEl.offsetWidth;        // 强制重排，保证连续触发时动画能重播
     msEl.classList.add('on');
@@ -5342,7 +5594,7 @@
     // HUD 复位
     scoreEl.textContent = '00000';
     if (hudDist) hudDist.textContent = '0';
-    if (laneTag) laneTag.textContent = '下层';
+    if (laneTag) laneTag.textContent = t('下层');
     speedVal.textContent = String(Math.round(CFG.baseSpeed * 3.6));
     speedFill.style.width = '6%';
     bestWrap.classList.remove('hot');
@@ -5427,7 +5679,11 @@
     // 闯关通关也参与成就 / 每日任务结算（总分、光点、翻转都可能解锁）
     dailyAdd('d_dist', 0);
     const clearedUnlocks = checkMedalsAndTasks(dist, false);
-    if (clearedUnlocks.length) showMilestone('解锁 ' + clearedUnlocks.length + ' 项新成就');
+    if (clearedUnlocks.length) {
+      showMilestone(SR_LANG === 'en'
+        ? 'Unlocked ' + clearedUnlocks.length + ' new achievements'
+        : '解锁 ' + clearedUnlocks.length + ' 项新成就');
+    }
     saveDaily();
     setBgmActive(false);
 
@@ -5626,7 +5882,7 @@
       if (state.mode !== 'dead') return;
 
       // 本次成绩用大字，历史最高用小字对比
-      overReason.textContent = reason;
+      overReason.textContent = t(reason);
       overScore.textContent = String(score).padStart(5, '0');
       overBest.textContent = String(prevBest).padStart(5, '0');
       bestVal.textContent = String(state.best).padStart(5, '0');
@@ -6243,7 +6499,7 @@
       audioCfg.muted = !audioCfg.muted;
       saveAudioCfg();
       applyAudioSettings();
-      if (btnMute) btnMute.textContent = audioCfg.muted ? '开启' : '关闭';
+      if (btnMute) btnMute.textContent = t(audioCfg.muted ? '开启' : '关闭');
     }
   });
 
@@ -6289,7 +6545,7 @@
     volSfx.value = String(Math.round(audioCfg.sfx * 100));
     volBgmVal.textContent = volBgm.value;
     volSfxVal.textContent = volSfx.value;
-    btnMute.textContent = audioCfg.muted ? '开启' : '关闭';
+    btnMute.textContent = t(audioCfg.muted ? '开启' : '关闭');
     showScreen('settingsScreen');
   });
   skinBack.addEventListener('click', () => { renderHome(); showScreen('startScreen'); });
@@ -6371,11 +6627,47 @@
   });
   btnMute.addEventListener('click', () => {
     audioCfg.muted = !audioCfg.muted;
-    btnMute.textContent = audioCfg.muted ? '开启' : '关闭';
+    btnMute.textContent = t(audioCfg.muted ? '开启' : '关闭');
     saveAudioCfg();
     audioInit();
     applyAudioSettings();
   });
+
+  /* --- 语言切换：简体中文 / English（立即生效并持久化） --- */
+  const langSelect = $('langSelect');
+
+  /** 应用当前语言：刷新静态文本、主页数据、当前打开的界面与 HUD */
+  function applyLanguage() {
+    document.documentElement.lang = SR_LANG === 'en' ? 'en' : 'zh-CN';
+    if (langSelect) langSelect.value = SR_LANG;
+    // 动态数据重排（模式进度、最佳成绩等由 t() 拼接）
+    renderHome();
+    // 静态文本：英文时翻译，中文时还原
+    localizeDom(document.body);
+    // 当前打开的功能页再补一遍（列表项名称 / 描述等）
+    for (const id of SCREENS) {
+      const el = $(id);
+      if (el && !el.classList.contains('hide')) localizeDom(el);
+    }
+    // HUD 中由脚本写入的标签
+    if (laneTag) laneTag.textContent = t(state.gravity < 0 ? '下层' : '上层');
+    btnMute.textContent = t(audioCfg.muted ? '开启' : '关闭');
+    // 输入框占位符
+    authName.placeholder = t('昵称（最多 12 字，别人会看到）');
+    authEmail.placeholder = t('邮箱');
+    authPass.placeholder = t('密码（至少 6 位）');
+    authPass2.placeholder = t('再次输入新密码');
+    document.title = SR_LANG === 'en' ? 'SHIFT RUNNER · Gravity Duo' : 'SHIFT RUNNER · 重力双轨';
+  }
+
+  if (langSelect) {
+    langSelect.value = SR_LANG;
+    langSelect.addEventListener('change', () => {
+      SR_LANG = langSelect.value === 'en' ? 'en' : 'zh';
+      try { localStorage.setItem(LANG_KEY, SR_LANG); } catch (e) {}
+      applyLanguage();
+    });
+  }
 
   // 移动端按钮（仅在游戏进行中生效）
   $('btnColor').addEventListener('pointerdown', (e) => {
@@ -6484,6 +6776,9 @@
     });
 
   requestAnimationFrame(loop);
+
+  // 启动时按上次保存的选择应用语言（默认简体中文）
+  applyLanguage();
 
   // 关闭加载提示
   const bootEl = document.getElementById('boot');
