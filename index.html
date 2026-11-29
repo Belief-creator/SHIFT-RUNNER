@@ -1362,6 +1362,8 @@
     reviveSlowMs: 900,               // 死亡后跑道减速滑行到停止的时长（毫秒）
     reviveGatherMs: 900,             // 停下后粒子凝聚成小球的时长（毫秒）
     reviveAdvanceZ: 10,              // 复活时世界向前推进的距离（= 在死亡点前方 10 米复活）
+    reviveSpeedKeep: 0.75,           // 复活初始速度 = 死亡前速度 × 0.75
+    reviveRampSec: 3.2,              // 复活后的快速加速阶段时长（秒），之后并入正常加速
 
     /* --- 任务 / 勋章 --- */
     taskProgressSaveKey: 'sr_tasks', // 任务 / 勋章存档键（localStorage）
@@ -1522,13 +1524,21 @@
         g.fillRect(30, 34 + i * 30, s - 60, 8);
       }
     } else {
-      g.beginPath();
-      g.moveTo(s / 2, 30);
-      g.lineTo(s - 30, s / 2);
-      g.lineTo(s / 2, s - 30);
-      g.lineTo(30, s / 2);
-      g.closePath();
-      g.fill();
+      // 弹射板：双层向上的箭头，明确表达"把你弹到另一层"
+      g.strokeStyle = 'rgba(255,255,255,0.95)';
+      g.lineWidth = 10;
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      for (let i = 0; i < 2; i++) {
+        const y = 88 - i * 30;
+        g.beginPath();
+        g.moveTo(30, y);
+        g.lineTo(s / 2, y - 24);
+        g.lineTo(s - 30, y);
+        g.stroke();
+      }
+      // 底部横条：像弹射台的发射台面
+      g.fillRect(30, 100, s - 60, 9);
     }
     const t = new THREE.CanvasTexture(c);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -1594,7 +1604,8 @@
   const stripeTex = makeStripeTexture();
   // 加速带（亮金）/ 弹跳板（亮紫）纹理：颜色提亮以拉开与跑道的对比
   const boostPadTex = makePadTexture(0xffe39a, 'speed');
-  const jumpPadTex = makePadTexture(0x9b72ff, 'jump');
+  // 弹射板改用更鲜明的洋红紫，和普通装饰、加速带彻底拉开
+  const jumpPadTex = makePadTexture(0xd94dff, 'jump');
 
   /* ==========================================================
      四、共享几何体与材质（所有赛道段复用，降低开销）
@@ -1675,7 +1686,12 @@
     blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
   });
   const jumpGlowMat = new THREE.MeshBasicMaterial({
-    color: 0x9b72ff, transparent: true, opacity: 1.0,
+    color: 0xd94dff, transparent: true, opacity: 1.0,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  });
+  // 弹射板的垂直能量光柱：让上下两层的踏板在侧视下都能被立刻看到
+  const jumpBeamMat = new THREE.MeshBasicMaterial({
+    color: 0xff5cf0, transparent: true, opacity: 0.34,
     blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
   });
   // 踏板白色发光边框线框：强化轮廓，侧视下也能一眼定位踏板
@@ -2464,6 +2480,139 @@
   }
 
   /* ==========================================================
+     六点六、颜色切换预警（纯视觉，无文字 / 倒计时）
+     ----------------------------------------------------------
+     在玩家前方最近的一次换色交界处，沿跑道表面铺一排"目标色"箭头，
+     并在交界线叠加一条脉冲光带。箭头直接复制所在赛道段的朝向，
+     因此弯道、上坡、下坡、S 弯都能贴合路面，不会漂浮或穿透。
+     ========================================================== */
+  /** 画一个朝前的 V 形箭头（纹理上方 = 赛道远方） */
+  function makeChevronTexture() {
+    const s = 64;
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = s;
+    const g = cv.getContext('2d');
+    g.translate(s / 2, s / 2);
+    g.strokeStyle = 'rgba(255,255,255,0.98)';
+    g.lineWidth = 8;
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    g.shadowColor = '#ffffff';
+    g.shadowBlur = 12;
+    g.beginPath();
+    g.moveTo(-19, 13);
+    g.lineTo(0, -13);
+    g.lineTo(19, 13);
+    g.stroke();
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }
+
+  const WARN_COUNT = 8;
+  const chevronGeo = new THREE.PlaneGeometry(1.15, 1.5);
+  chevronGeo.rotateX(-Math.PI / 2);   // 平铺在路面；纹理上方指向赛道前方
+  // 两种目标色共用两套材质，避免每段都新建材质
+  const chevronMats = COLORS.map((hex) => new THREE.MeshBasicMaterial({
+    color: hex,
+    map: makeChevronTexture(),
+    transparent: true,
+    opacity: 0.8,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,   // 上层跑道从下方看也能看到箭头
+    toneMapped: false,
+    fog: false,
+  }));
+  const chevrons = [];
+  for (let i = 0; i < WARN_COUNT; i++) {
+    const m = new THREE.Mesh(chevronGeo, chevronMats[0]);
+    m.visible = false;
+    scene.add(m);
+    chevrons.push(m);
+  }
+
+  // 交界处的脉冲光带：比常驻分界线更亮，靠近时闪烁提示
+  const warnBarMat = new THREE.MeshBasicMaterial({
+    color: 0xeafffb, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false,
+  });
+  const warnBar = new THREE.Mesh(GEO.unit, warnBarMat);
+  warnBar.visible = false;
+  scene.add(warnBar);
+
+  /** 找到包含指定世界 z 的赛道段（用于复制朝向） */
+  function segmentAtZ(z) {
+    for (let i = 0; i < segments.length; i++) {
+      const s = segments[i];
+      if (z <= s.near && z >= s.far) return s;
+    }
+    return null;
+  }
+
+  function hideColorWarning() {
+    for (let i = 0; i < chevrons.length; i++) chevrons[i].visible = false;
+    warnBar.visible = false;
+  }
+
+  /**
+   * 刷新换色预警。
+   * @param {number} spd 实际前进速度
+   * @param {number} laneNow 当前所在层 0=下层 1=上层
+   */
+  function updateColorWarning(spd, laneNow) {
+    const cur = currentSegment();
+    if (!cur) { hideColorWarning(); return; }
+    // 找到紧挨在当前段前方的下一段（颜色切换就发生在它的近端）
+    const next = segments.find((o) => Math.abs(o.near - cur.far) < 0.01);
+    if (!next) { hideColorWarning(); return; }
+
+    const curColor = laneNow === 0 ? cur.colorBottom : cur.colorTop;
+    const nextColor = laneNow === 0 ? next.colorBottom : next.colorTop;
+    const boundaryZ = next.near;          // 与 checkColor 判定完全同一位置
+    const dist = -boundaryZ;              // 距离交界的米数
+    if (nextColor === curColor || dist <= 0.3) { hideColorWarning(); return; }
+
+    // 预警距离按实际速度计算：约 1.15 秒的反应距离，限制在 12~70 米
+    const warnDist = Math.min(70, Math.max(12, spd * 1.15));
+    if (dist > warnDist) { hideColorWarning(); return; }
+
+    const mat = chevronMats[nextColor];
+    // 稍微抬离路面，避免上坡时箭头与路面共面被裁掉（0.09 不会产生明显的漂浮感）
+    const surfaceY = laneNow === 0 ? -SURFACE_Y + 0.09 : SURFACE_Y - 0.09;
+    const gap = 2.0;
+    let shown = 0;
+    for (let i = 0; i < WARN_COUNT; i++) {
+      const z = boundaryZ + gap * (i + 1);   // 从交界向玩家方向铺箭头
+      if (z > -1.2) break;                   // 不铺到小球身后
+      const seg = segmentAtZ(z);
+      if (!seg) break;
+      const p = trackPointAtZ(z);
+      const m = chevrons[i];
+      m.material = mat;
+      m.position.set(p.x, p.y + surfaceY, z);
+      m.quaternion.copy(seg.group.quaternion);   // 跟随弯道 / 坡度
+      m.visible = true;
+      shown++;
+    }
+    for (let i = shown; i < WARN_COUNT; i++) chevrons[i].visible = false;
+
+    // 越接近交界亮度越高；叠加 0.5 秒级的脉冲，高速下也能一眼看到
+    const nearK = 1 - Math.min(1, Math.max(0, (dist - 4) / warnDist));
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.012);
+    const alpha = 0.42 + nearK * 0.45 + pulse * 0.12;
+    mat.opacity = Math.min(0.98, alpha);
+
+    // 交界光带：宽度与跑道一致，贴在路面上
+    const bp = trackPointAtZ(boundaryZ);
+    const bSeg = segmentAtZ(boundaryZ) || next;
+    warnBar.position.set(bp.x, bp.y + surfaceY + (laneNow === 0 ? 0.02 : -0.02), boundaryZ);    warnBar.quaternion.copy(bSeg.group.quaternion);
+    warnBar.scale.set(CFG.halfW * 2 * 0.98, 0.06, 0.45);
+    warnBar.material.opacity = 0.28 + nearK * 0.42 + pulse * 0.18;
+    warnBar.visible = true;
+  }
+
+  /* ==========================================================
      七、赛道段的生成 / 回收（对象池）
      ========================================================== */
   const segments = [];   // 正在使用的赛道段
@@ -2535,18 +2684,20 @@
     orbA.visible = false;
     orbB.visible = false;
 
-    // 加速带 / 弹跳板（主体 + 辉光面 + 白色线框，三者平级同步显隐）
+    // 加速带 / 弹跳板（主体 + 辉光面 + 白色线框 + 弹射光柱，平级同步显隐）
     const bPad = new THREE.Mesh(GEO.unit, boostMat);
     const bPadGlow = new THREE.Mesh(GEO.padGlow, boostGlowMat);
     const bPadFrame = new THREE.LineSegments(GEO.padEdge, padFrameMat);
+    const bPadBeam = new THREE.Mesh(GEO.unit, jumpBeamMat);
     const tPad = new THREE.Mesh(GEO.unit, boostMat);
     const tPadGlow = new THREE.Mesh(GEO.padGlow, boostGlowMat);
     const tPadFrame = new THREE.LineSegments(GEO.padEdge, padFrameMat);
-    bPad.visible = bPadGlow.visible = bPadFrame.visible = false;
-    tPad.visible = tPadGlow.visible = tPadFrame.visible = false;
-    // 辉光面水平放置（法线指向跑道外侧），在 layoutSegment 里定位到踏板表面
+    const tPadBeam = new THREE.Mesh(GEO.unit, jumpBeamMat);
+    bPad.visible = bPadGlow.visible = bPadFrame.visible = bPadBeam.visible = false;
+    tPad.visible = tPadGlow.visible = tPadFrame.visible = tPadBeam.visible = false;
+    // 辉光面水平放置：下层朝上、上层朝下，保证两个视角都能看到光晕
     bPadGlow.rotation.x = -Math.PI / 2;
-    tPadGlow.rotation.x = -Math.PI / 2;
+    tPadGlow.rotation.x = Math.PI / 2;
 
     // 断裂跑道端头的红色警示条
     const bHoleMark = new THREE.Mesh(GEO.unit, dangerMat);
@@ -2576,7 +2727,7 @@
       bRailL, bRailR, tRailL, tRailR, bRailGlowL, bRailGlowR, tRailGlowL, tRailGlowR,
       bTickA, bTickB, tTickA, tTickB, bSpine, tSpine, bHanger, tHanger,
       laserBeam, laserEmitL, laserEmitR, rotRing,
-      orbA, orbB, bPad, bPadGlow, bPadFrame, tPad, tPadGlow, tPadFrame,
+      orbA, orbB, bPad, bPadGlow, bPadFrame, bPadBeam, tPad, tPadGlow, tPadFrame, tPadBeam,
       bHoleMark, tHoleMark, bSeam, tSeam, bSeamGlow, tSeamGlow, pickupCore, pickupRing);
     scene.add(group);
 
@@ -2586,7 +2737,7 @@
       bRailL, bRailR, tRailL, tRailR, bRailGlowL, bRailGlowR, tRailGlowL, tRailGlowR,
       bTickA, bTickB, tTickA, tTickB, bSpine, tSpine, bHanger, tHanger,
       laserBeam, laserEmitL, laserEmitR, rotRing,
-      bPad, bPadGlow, bPadFrame, tPad, tPadGlow, tPadFrame,
+      bPad, bPadGlow, bPadFrame, bPadBeam, tPad, tPadGlow, tPadFrame, tPadBeam,
       bHoleMark, tHoleMark, bSeam, tSeam, bSeamGlow, tSeamGlow, orbNodes: [orbA, orbB],
       far: 0, near: 0, len: 0,
       colorBottom: 0, colorTop: 0,
@@ -2830,15 +2981,21 @@
     }
 
     // --- 加速带 / 弹跳板：贴在跑道面上的发光踏板（主体 + 辉光 + 白色线框） ---
-    // 加厚并加长，让 2.5D 侧视斜俯视下轮廓清晰；辉光面放在踏板表面外侧产生光晕
+    // 4.0：弹射板加大加厚，并额外加一道垂直能量光柱，两个视角都能一眼看到
     const padMatNow = s.padType === 'jump' ? jumpMat : boostMat;
     const padGlowNow = s.padType === 'jump' ? jumpGlowMat : boostGlowMat;
-    const padW = W * 0.46;       // 踏板宽度（略宽，更醒目）
-    const padLen = 1.7;          // 踏板纵深（加长，远处也能看到一块明显区域）
-    const padH = 0.26;           // 踏板厚度（加厚，侧面露出轮廓，不再是一条线）
-    const padSurf = 0.06;        // 踏板表面距跑道面的偏移
-    s.bPad.visible = s.bPadGlow.visible = s.bPadFrame.visible = (s.padLane === 0);
-    s.tPad.visible = s.tPadGlow.visible = s.tPadFrame.visible = (s.padLane === 1);
+    const isJump = s.padType === 'jump';
+    const padW = W * (isJump ? 0.58 : 0.50);       // 弹射板更宽
+    const padLen = isJump ? 2.3 : 1.8;             // 弹射板更长
+    const padH = isJump ? 0.34 : 0.26;             // 弹射板更厚
+    const padSurf = 0.06;                          // 踏板表面距跑道面的偏移
+    // 已触发的踏板不再显示（padHit 后保留状态，避免重排时又冒出来）
+    const showB = s.padLane === 0 && !s.padHit;
+    const showT = s.padLane === 1 && !s.padHit;
+    s.bPad.visible = s.bPadGlow.visible = s.bPadFrame.visible = showB;
+    s.bPadBeam.visible = showB && isJump;
+    s.tPad.visible = s.tPadGlow.visible = s.tPadFrame.visible = showT;
+    s.tPadBeam.visible = showT && isJump;
     if (s.padLane === 0) {
       // 下层跑道：踏板在跑道面（-SURFACE_Y）上方
       s.bPad.material = padMatNow;
@@ -2849,6 +3006,9 @@
       s.bPadGlow.position.set(0, -SURFACE_Y + padSurf + padH + 0.03, s.padZ);
       s.bPadFrame.scale.set(padW, padH, padLen);
       s.bPadFrame.position.set(0, -SURFACE_Y + padSurf + padH / 2, s.padZ);
+      // 光柱从踏板向上伸进通道，远处也能看到
+      s.bPadBeam.scale.set(padW * 0.42, 1.8, padW * 0.42);
+      s.bPadBeam.position.set(0, -SURFACE_Y + padSurf + padH + 0.9, s.padZ);
     } else if (s.padLane === 1) {
       // 上层跑道：踏板在跑道面（SURFACE_Y）下方
       s.tPad.material = padMatNow;
@@ -2859,6 +3019,9 @@
       s.tPadGlow.position.set(0, SURFACE_Y - padSurf - padH - 0.03, s.padZ);
       s.tPadFrame.scale.set(padW, padH, padLen);
       s.tPadFrame.position.set(0, SURFACE_Y - padSurf - padH / 2, s.padZ);
+      // 光柱向下伸进两层之间的空间（摄像机所在方向），解决上层踏板看不见的问题
+      s.tPadBeam.scale.set(padW * 0.42, 1.8, padW * 0.42);
+      s.tPadBeam.position.set(0, SURFACE_Y - padSurf - padH - 0.9, s.padZ);
     }
 
     // --- 收集光点 ---
@@ -3178,6 +3341,9 @@
     lives: 0,                   // 本局剩余复活次数（任务 / 道具增加，上限 CFG.maxLives）
     shieldUntil: 0,             // 护盾到期时间戳（ms）。护盾期间撞墙/缺口/颜色不符都会被抵消
     camOffsetX: 0,              // 相机横向跟随的平滑值（弯道时缓慢贴合赛道中心）
+    deathSpeed: CFG.baseSpeed,  // 死亡瞬间的实际速度（复活时按它的 75% 起步）
+    reviveRamp: 0,              // 复活加速剩余时间（秒），>0 时使用复活加速曲线
+    reviveSpeed: 0,             // 复活后需要尽快恢复到的速度（= 死亡前速度）
     magnetUntil: 0,             // 磁吸金球到期时间戳。生效时上下两层的金色光点都会被吸向小球
     slowUntil: 0,               // 减速道具到期时间戳。生效时世界推进速度降低
     invulnUntil: 0,             // 极短无敌帧截止时间戳：护盾吸收/复活后，让卡在身上的障碍直接穿过去
@@ -4437,10 +4603,10 @@
     coreDot.style.color = '#' + hex.toString(16).padStart(6, '0');
   }
 
-  /** SHIFT：翻转重力 */
+  /** SHIFT：翻转重力（返回是否真的完成了翻转，弹射板据此决定要不要给初速） */
   function flipGravity() {
-    if (state.mode !== 'playing') return;
-    if (performance.now() < state.inputLockUntil) return;   // 重开后的短暂输入屏蔽
+    if (state.mode !== 'playing') return false;
+    if (performance.now() < state.inputLockUntil) return false;   // 重开 / 复活后的短暂输入屏蔽
     state.gravity *= -1;
     state.targetY = state.gravity * BALL_REST_Y;
     if (laneTag) laneTag.textContent = state.gravity < 0 ? '下层' : '上层';
@@ -4470,6 +4636,7 @@
       floatText('SHIFT +2', '#9fe9ff');
     }
     sfxFlip();
+    return true;
   }
 
   /** SPACE：切换颜色 */
@@ -5085,7 +5252,11 @@
     ballWorldY = 0;
     state.camOffsetX = 0;
 
-    state.speed = CFG.baseSpeed;
+    state.speed = CFG.baseSpeed * (state.level ? state.level.speed : 1);
+    // 复活速度系统复位：新一局从正常初始速度开始，不继承上一局
+    state.deathSpeed = CFG.baseSpeed;
+    state.reviveRamp = 0;
+    state.reviveSpeed = 0;
     state.time = 0;
     state.distance = 0;
     state.colorIdx = 0;
@@ -5351,6 +5522,8 @@
     if (state.mode !== 'playing') return;
 
     const now = performance.now();
+    // 记录死亡瞬间的真实速度：复活时以它的 75% 起步，再平滑追回
+    state.deathSpeed = state.speed;
     // 极短无敌帧：护盾吸收/复活后的几百毫秒内，卡在身上的障碍直接穿过去，避免连掉多条命
     if (now < state.invulnUntil) return;
     // 护盾：撞墙 / 跌落 / 颜色不符 都能抵消；颜色不符时还会自动把小球颜色切到与跑道一致
@@ -5393,9 +5566,13 @@
       ballSprite.material.opacity = 0;
       ballGlow.material.opacity = 0;
 
-      // 速度从初始状态重新开始：清空加速计时，速度由 baseSpeed 重新缓慢爬升
+      // 复活速度：按死亡前实际速度的 75% 起步（不低于初始速度、不超过当前上限），
+      // 随后走"复活加速曲线"快速平滑追回，不再重新从开局低速爬升
+      const spdCap = CFG.maxSpeed * (state.level ? state.level.speed : 1);
+      state.speed = Math.min(spdCap, Math.max(CFG.baseSpeed, state.deathSpeed * CFG.reviveSpeedKeep));
+      state.reviveSpeed = Math.min(spdCap, Math.max(state.deathSpeed, state.speed));
+      state.reviveRamp = CFG.reviveRampSec;
       state.time = 0;
-      state.speed = CFG.baseSpeed;
       state.boostTime = 0;
 
       state.ballVel = 0;
@@ -5540,7 +5717,23 @@
       state.time += dt;
       // 闯关模式按关卡给一个速度倍率
       const mul = state.level ? state.level.speed : 1;
-      state.speed = Math.min(CFG.maxSpeed * mul, (CFG.baseSpeed + CFG.accel * state.time) * mul);
+      const cap = CFG.maxSpeed * mul;
+      /* 速度统一用"逐帧累加"模型，保证任何来源（正常 / 复活）都不会互相覆盖：
+         - 正常阶段：保持原来的线性加速度；只在接近上限时逐渐放缓，避免硬顶跳变；
+         - 复活阶段：以更大的、随速度衰减的加速度快速追回死亡前速度，
+           差距越小加得越慢，随后自然并入正常加速。 */
+      if (state.reviveRamp > 0) {
+        state.reviveRamp = Math.max(0, state.reviveRamp - dt);
+        const target = Math.min(cap, Math.max(state.speed, state.reviveSpeed));
+        // 2.6/s 的逼近系数：约 1 秒追回大部分差距，速度越高追得越慢（自然放缓）
+        const k = Math.min(1, dt * 2.6);
+        state.speed = Math.min(cap,
+          state.speed + (target - state.speed) * k + CFG.accel * mul * 0.35 * dt);
+      } else {
+        const remain = cap - state.speed;
+        const a = CFG.accel * mul * (remain > 6 ? 1 : Math.max(0.15, remain / 6));
+        state.speed = Math.min(cap, state.speed + a * dt);
+      }
       if (state.boostTime > 0) state.boostTime -= dt;
     }
 
@@ -5607,6 +5800,10 @@
     state.camOffsetX += (ballWorldX - state.camOffsetX) * Math.min(1, dt * 6);
     // 背景（隧道环 / 侧壁 / 星空）跟随赛道弯曲与高度变化
     updateTrackEnvironment();
+
+    // 颜色切换预警：基于与实际判定同一套赛道段数据，纯视觉、无文字
+    if (playing && !frozen) updateColorWarning(spd, state.gravity < 0 ? 0 : 1);
+    else hideColorWarning();
 
     /* --- 3. 小球纵向运动：阻尼弹簧 + 触面回弹 + 弹性形变 --- */
     state.targetY = state.gravity * BALL_REST_Y;
@@ -5732,6 +5929,8 @@
         s.bTickB.visible = !s.holeBottom && !lowFx;
         s.tTickB.visible = !s.holeTop && !lowFx;
       }
+      // 弹射板光柱统一呼吸脉冲（共享材质，只改一次透明度，开销可忽略）
+      jumpBeamMat.opacity = 0.22 + 0.16 * (0.5 + 0.5 * Math.sin(nowMs * 0.006));
     }
 
     /* --- 4. 判定（无任何宽容缓冲：颜色不符立即结束） --- */
@@ -5833,21 +6032,34 @@
           }
         }
 
-        // 加速带 / 弹跳板：踩中才触发
-        if (s.padLane >= 0 && !s.padHit) {
+        // 加速带 / 弹跳板：必须"真正踩到"才触发
+        // 4.0 修复：显式校验所在层 + 收紧垂直容差 + 禁止复活演出期间触发，
+        // 避免上层踏板被误判、或看不到踏板却被弹到另一层
+        if (s.padLane === laneNow && !s.padHit && !frozen && !state.revivePhase) {
           const wz = gz + s.padZ;
           const py = s.padLane === 0 ? -BALL_REST_Y : BALL_REST_Y;
 
-          if (Math.abs(wz) < 1.1 + grabPad && Math.abs(state.ballY - py) < 0.9) {
-            s.padHit = true;
+          if (Math.abs(wz) < 0.95 + grabPad && Math.abs(state.ballY - py) < 0.7) {
+            let fired = false;
             if (s.padType === 'jump') {
-              flipGravity();                 // 弹跳板：强制换层
-              state.ballVel = state.gravity * 11;
+              // 只有翻转真正生效才消耗踏板；输入锁定等情况不会白触发
+              if (flipGravity()) {
+                state.ballVel = state.gravity * 11;
+                spawnBurst(ballWorldX, ballWorldY + state.ballY, 0.3, 0xff5ce6, 18, 5.2, 0.34);
+                tone(300, 0.10, 'sawtooth', 0.05, 900);
+                fired = true;
+              }
             } else {
-              // 加速带：短暂提速 + 金色粒子 + 边缘速度光（速度光由主循环按速度自动增强）
               state.boostTime = 1.15;
               spawnBurst(ballWorldX, ballWorldY + state.ballY, 0.4, 0xffe39a, 10, 3.6, 0.28);
               tone(520, 0.16, 'square', 0.042, 1040);
+              fired = true;
+            }
+            if (fired) {
+              s.padHit = true;
+              // 立即隐藏踏板本体 / 光晕 / 光柱，给出"已使用"的明确反馈，也杜绝重复触发
+              s.bPad.visible = s.bPadGlow.visible = s.bPadFrame.visible = s.bPadBeam.visible = false;
+              s.tPad.visible = s.tPadGlow.visible = s.tPadFrame.visible = s.tPadBeam.visible = false;
             }
           }
         }
